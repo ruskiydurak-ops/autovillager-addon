@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "xetpy-autovillager",
+  "version": "${version}",
+  "name": "XetPy AutoVillager",
+  "description": "Rerolls librarian trades until the wanted enchanted book appears.",
+  "authors": ["XetPy"],
+  "license": "GPL-3.0",
+  "environment": "client",
+  "entrypoints": {
+    "meteor": ["dev.xetpy.autovillager.AutoVillagerAddon"]
+  },
+  "depends": {
+    "java": ">=17",
+    "minecraft": "${mc_version}",
+    "meteor-client": "*"
+  }
+}
