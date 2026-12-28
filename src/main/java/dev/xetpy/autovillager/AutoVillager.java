@@ -8,23 +8,27 @@ import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.block.Blocks;
-import net.minecraft.enchantment.Enchantment;
-import net.minecraft.entity.passive.VillagerEntity;
-import net.minecraft.item.AxeItem;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.nbt.NbtCompound;
-import net.minecraft.nbt.NbtList;
-import net.minecraft.registry.Registries;
-import net.minecraft.screen.MerchantScreenHandler;
-import net.minecraft.util.Hand;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Box;
-import net.minecraft.village.TradeOffer;
-import net.minecraft.village.TradeOfferList;
-import net.minecraft.village.VillagerProfession;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.tags.EnchantmentTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.entity.npc.villager.VillagerProfession;
+import net.minecraft.world.inventory.MerchantMenu;
+import net.minecraft.world.item.AxeItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.item.trading.MerchantOffers;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
 
 public class AutoVillager extends Module {
     private enum State { WAIT_JOB, WAIT_TRADES, BREAK, WAIT_UNEMPLOYED, PLACE }
@@ -92,17 +96,17 @@ public class AutoVillager extends Module {
 
     @Override
     public void onActivate() {
-        if (mc.player == null || mc.world == null) {
+        if (mc.player == null || mc.level == null) {
             toggle();
             return;
         }
 
-        lecternPos = mc.player.getBlockPos().add(addXPos.get(), addYPos.get(), addZPos.get());
+        lecternPos = mc.player.blockPosition().offset(addXPos.get(), addYPos.get(), addZPos.get());
         timer = 0;
         waited = 0;
 
         if (isLectern()) state = State.WAIT_JOB;
-        else if (mc.world.getBlockState(lecternPos).isReplaceable()) state = State.PLACE;
+        else if (mc.level.getBlockState(lecternPos).canBeReplaced()) state = State.PLACE;
         else {
             error("There is another block at the lectern position. Check add-x/y/z-pos.");
             toggle();
@@ -111,7 +115,7 @@ public class AutoVillager extends Module {
 
     @EventHandler
     private void onTick(TickEvent.Pre event) {
-        if (mc.player == null || mc.world == null || mc.interactionManager == null) return;
+        if (mc.player == null || mc.level == null || mc.gameMode == null) return;
         if (timer > 0) {
             timer--;
             return;
@@ -135,23 +139,24 @@ public class AutoVillager extends Module {
             return;
         }
 
-        VillagerEntity villager = findVillager(VillagerProfession.LIBRARIAN);
+        Villager villager = findVillager(VillagerProfession.LIBRARIAN);
         if (villager == null) return;
 
-        mc.interactionManager.interactEntity(mc.player, villager, Hand.MAIN_HAND);
+        EntityHitResult hit = new EntityHitResult(villager, villager.getBoundingBox().getCenter());
+        mc.gameMode.interact(mc.player, villager, hit, InteractionHand.MAIN_HAND);
         next(State.WAIT_TRADES);
     }
 
     private void readTrades() {
-        if (!(mc.player.currentScreenHandler instanceof MerchantScreenHandler handler) || handler.getRecipes().isEmpty()) {
+        if (!(mc.player.containerMenu instanceof MerchantMenu menu) || menu.getOffers().isEmpty()) {
             // No trade window after 2 seconds: try again.
             if (++waited > 40) next(State.WAIT_JOB);
             return;
         }
 
-        TradeOfferList offers = handler.getRecipes();
+        MerchantOffers offers = menu.getOffers();
         boolean found = false;
-        for (TradeOffer offer : offers) {
+        for (MerchantOffer offer : offers) {
             if (isWanted(offer)) {
                 found = true;
                 break;
@@ -162,36 +167,34 @@ public class AutoVillager extends Module {
             info("Found the wanted book. Trade with the villager once to lock it in.");
             toggle();
         } else {
-            mc.player.closeHandledScreen();
+            mc.player.closeContainer();
             next(State.BREAK);
         }
     }
 
-    private boolean isWanted(TradeOffer offer) {
-        ItemStack book = offer.getSellItem();
-        if (book.getItem() != Items.ENCHANTED_BOOK || book.getNbt() == null) return false;
+    private boolean isWanted(MerchantOffer offer) {
+        ItemStack book = offer.getResult();
+        if (!book.is(Items.ENCHANTED_BOOK)) return false;
 
-        NbtList list = book.getNbt().getList("StoredEnchantments", 10);
-        if (list.isEmpty()) return false;
-
-        NbtCompound tag = list.getCompound(0);
-        Identifier id = Identifier.tryParse(tag.getString("id"));
-        if (id == null) return false;
-
+        ItemEnchantments enchantments = book.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY);
         String wanted = needEnchant.get().trim();
-        if (!wanted.isEmpty() && !id.equals(Identifier.tryParse(wanted))) return false;
+        Identifier wantedId = wanted.isEmpty() ? null : Identifier.tryParse(wanted);
+        if (!wanted.isEmpty() && wantedId == null) return false;
 
-        Enchantment enchantment = Registries.ENCHANTMENT.get(id);
-        if (enchantment == null) return false;
+        for (var entry : enchantments.entrySet()) {
+            Holder<Enchantment> enchantment = entry.getKey();
+            if (wantedId != null && !enchantment.unwrapKey().map(ResourceKey::identifier).map(wantedId::equals).orElse(false)) continue;
 
-        int level = tag.getInt("lvl");
-        if (requireMaxLevel.get() && level != enchantment.getMaxLevel()) return false;
+            int level = entry.getIntValue();
+            if (requireMaxLevel.get() && level != enchantment.value().getMaxLevel()) continue;
 
-        int minCost = 2 + level * 3;
-        if (enchantment.isTreasure()) minCost *= 2;
-        minCost = Math.min(minCost, 64);
+            int minCost = 2 + level * 3;
+            if (enchantment.is(EnchantmentTags.DOUBLE_TRADE_PRICE)) minCost *= 2;
+            minCost = Math.min(minCost, 64);
 
-        return offer.getAdjustedFirstBuyItem().getCount() - minCost <= maxPriceDiff.get();
+            if (offer.getCostA().getCount() - minCost <= maxPriceDiff.get()) return true;
+        }
+        return false;
     }
 
     private void breakLectern() {
@@ -219,20 +222,19 @@ public class AutoVillager extends Module {
         timer = delay.get();
     }
 
-    private VillagerEntity findVillager(VillagerProfession profession) {
-        VillagerEntity best = null;
-        for (VillagerEntity villager : mc.world.getEntitiesByClass(VillagerEntity.class, new Box(lecternPos).expand(4),
-            v -> v.getVillagerData().getProfession() == profession && v.getVillagerData().getLevel() == 1)) {
+    private Villager findVillager(ResourceKey<VillagerProfession> profession) {
+        Vec3 center = Vec3.atCenterOf(lecternPos);
+        Villager best = null;
+        for (Villager villager : mc.level.getEntitiesOfClass(Villager.class, new AABB(lecternPos).inflate(4),
+            v -> v.getVillagerData().profession().is(profession) && v.getVillagerData().level() == 1)) {
             if (mc.player.distanceTo(villager) > 4) continue;
-            if (best == null || villager.squaredDistanceTo(lecternPos.toCenterPos()) < best.squaredDistanceTo(lecternPos.toCenterPos())) {
-                best = villager;
-            }
+            if (best == null || villager.distanceToSqr(center) < best.distanceToSqr(center)) best = villager;
         }
         return best;
     }
 
     private boolean isLectern() {
-        return mc.world.getBlockState(lecternPos).isOf(Blocks.LECTERN);
+        return mc.level.getBlockState(lecternPos).is(Blocks.LECTERN);
     }
 
     private void next(State newState) {

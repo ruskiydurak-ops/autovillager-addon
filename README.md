@@ -1,6 +1,6 @@
 # XetPy AutoVillager
 
-Аддон для Meteor Client под Minecraft 1.20.4. Перенесён из модуля AutoVillager. Лицензия GPL-3.0.
+Аддон для Meteor Client под Minecraft 26.2. Перенесён из модуля AutoVillager. Лицензия GPL-3.0.
 
 ## Как получить jar
 1. Создайте репозиторий на github.com и загрузите в него всё из этой папки.

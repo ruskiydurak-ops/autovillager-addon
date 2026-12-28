@@ -11,8 +11,8 @@
     "meteor": ["dev.xetpy.autovillager.AutoVillagerAddon"]
   },
   "depends": {
-    "java": ">=17",
-    "minecraft": "${mc_version}",
+    "java": ">=${jdk_version}",
+    "minecraft": "${minecraft_version}",
     "meteor-client": "*"
   }
 }
